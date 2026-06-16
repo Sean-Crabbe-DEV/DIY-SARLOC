@@ -1,105 +1,175 @@
 <?php
 require_once __DIR__ . '/includes/db.php';
+
 $token = preg_replace('/[^a-f0-9]/i', '', (string)($_GET['t'] ?? ''));
 $link = null;
+
 if (strlen($token) === 64) {
-    $stmt = db()->prepare('SELECT l.*, t.name AS team_name FROM sarloc_links l JOIN teams t ON t.id=l.team_id WHERE l.public_token = ? LIMIT 1');
+    $stmt = db()->prepare('
+        SELECT l.*, t.name AS team_name
+        FROM sarloc_links l
+        JOIN teams t ON t.id = l.team_id
+        WHERE l.public_token = ?
+        LIMIT 1
+    ');
     $stmt->execute([$token]);
     $link = $stmt->fetch();
 }
+
 $valid = $link && (int)$link['active'] === 1 && (!$link['expires_at'] || strtotime($link['expires_at']) >= time());
 ?>
 <!doctype html>
-<html lang="en">
+<html>
 <head>
     <meta charset="utf-8">
-    <meta name="author" content="Panos Bogris, Antony Chazapis">
+    <meta name="author" content="DIY-SARLOC">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="data:,">
-    <title>ΠΟΒ4Χ4 SARLOC</title>
-    <link rel="stylesheet" href="assets/app.css">
+    <title>PhoneFind</title>
 </head>
-<body class="public-body"<?= $valid ? ' onload="getLocation()"' : '' ?>>
-<div class="public-card">
+
+<body<?php if ($valid): ?> onload="startTracking()"<?php endif; ?>>
+
+<h1>PhoneFind</h1>
+
 <?php if (!$valid): ?>
-    <h2 id="location-text">Location link unavailable</h2>
-    <p id="help-text">This SARLOC link is invalid, disabled, or expired. Contact the rescue team by phone or SMS.</p>
+
+<p id="message">This location link is invalid, disabled, or expired. Contact the rescue team by phone or SMS.</p>
+
 <?php else: ?>
-    <h2 id="location-text">ΑΝΑΖΗΤΗΣΗ ΣΥΝΤΕΤΑΓΜΕΝΩΝ...</h2>
-    <p id="help-text">Περιμένετε 30 δευτερόλεπτα. Αν δεν εμφανιστουν συντεταγμένες καντε refresh τη σελίδα.</p>
-    <script>
-var x = document.getElementById("location-text");
-var h = document.getElementById("help-text");
+
+<p id="message">Finding your position, please wait...</p>
+
+<h1 id="status-title">Searching...</h1>
+
+<p id="location-text">
+    Waiting for location permission.
+</p>
+
+<script>
+var message = document.getElementById("message");
+var statusTitle = document.getElementById("status-title");
+var locationText = document.getElementById("location-text");
 var token = <?= json_encode($token) ?>;
+var trackingTimer = null;
+var sendingLocation = false;
+
+function pad(number) {
+    return number < 10 ? "0" + number : String(number);
+}
+
+function currentDateTime() {
+    var d = new Date();
+
+    return pad(d.getHours()) + ":" +
+           pad(d.getMinutes()) + ":" +
+           pad(d.getSeconds()) + " " +
+           pad(d.getDate()) + "/" +
+           pad(d.getMonth() + 1) + "/" +
+           d.getFullYear();
+}
+
+function startTracking() {
+    getLocation();
+
+    trackingTimer = window.setInterval(function() {
+        getLocation();
+    }, 300000);
+}
 
 function getLocation() {
-  if (navigator.geolocation) {
-    navigator.geolocation.getCurrentPosition(showPosition, showError, {enableHighAccuracy: true, timeout: 30000, maximumAge: 0});
-  } else {
-    x.innerHTML = "Η ΠΡΟΣΒΑΣΗ ΣΤΗΝ ΤΟΠΟΘΕΣΙΑ ΔΕΝ ΥΠΟΣΤΗΡΙΖΕΤΑΙ ΑΠΟ ΑΥΤΟ ΤΟ ΠΡΟΓΡΑΜΜΑ";
-    showHelp();
-  }
+    if (sendingLocation) {
+        return;
+    }
+
+    if (navigator.geolocation) {
+        sendingLocation = true;
+        navigator.geolocation.getCurrentPosition(showPosition, showError, {
+            enableHighAccuracy: true,
+            timeout: 30000,
+            maximumAge: 0
+        });
+    } else {
+        message.innerHTML = "Location access is not supported by this browser.";
+        statusTitle.innerHTML = "Position Not Found!";
+        locationText.innerHTML = "";
+    }
 }
 
 function showPosition(position) {
-  var xhr = new XMLHttpRequest();
-  xhr.open("POST", "api/location.php", true);
-  xhr.setRequestHeader('Content-Type', 'application/json');
-  xhr.onreadystatechange = function() {
-    if (this.readyState === 4) {
-      var grid = "";
-      try {
-        var response = JSON.parse(this.responseText || "{}");
-        if (response.os_grid_ref) {
-          grid = "<br>OS GRID: " + response.os_grid_ref;
+    var latitude = position.coords.latitude;
+    var longitude = position.coords.longitude;
+    var accuracy = position.coords.accuracy;
+
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "api/location.php", true);
+    xhr.setRequestHeader("Content-Type", "application/json");
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            sendingLocation = false;
+            var osGrid = "";
+
+            try {
+                var response = JSON.parse(xhr.responseText);
+                osGrid = response.os_grid_ref || response.grid_ref || "";
+            } catch (e) {}
+
+            message.innerHTML = "Position successfully sent, stay where you are unless told otherwise.";
+            statusTitle.innerHTML = "Position Found!";
+
+            locationText.innerHTML =
+                "<b>OS Grid Reference: " + (osGrid || "Unavailable") + "</b><br>" +
+                "Latitude: " + latitude + "<br>" +
+                "Longitude: " + longitude + "<br>" +
+                "Accuracy: <font color=\"red\">&plusmn; " + Math.round(accuracy) + "m</font><br>" +
+                "Time/Date: " + currentDateTime();
         }
-      } catch (e) {}
-      x.innerHTML = "Γ. ΜΗΚΟΣ: " + position.coords.latitude + "<br>" +
-                    "Γ. ΠΛΑΤΟΣ: " + position.coords.longitude + grid + "<br><br>" +
-                    "Η ΤΟΠΟΘΕΣΙΑ ΕΣΤΑΛΗ<br><br>" +
-                    "<a href=\"https://www.google.com/maps/search/?api=1&query=" + position.coords.latitude + "," + position.coords.longitude + "\" target=\"_blank\">ΠΡΟΒΟΛΗ ΣΤΟΝ ΧΑΡΤΗ</a>";
-      h.innerHTML = "";
-    }
-  };
-  xhr.send(JSON.stringify({
-    "token": token,
-    "latitude": position.coords.latitude,
-    "longitude": position.coords.longitude,
-    "accuracy": position.coords.accuracy,
-    "altitude": position.coords.altitude,
-    "speed": position.coords.speed,
-    "heading": position.coords.heading,
-    "notes": "Location sent from browser"
-  }));
+    };
+
+    xhr.onerror = function() {
+        sendingLocation = false;
+        message.innerHTML = "Position found but could not be sent. Please keep this page open.";
+    };
+
+    xhr.send(JSON.stringify({
+        token: token,
+        latitude: latitude,
+        longitude: longitude,
+        accuracy: accuracy,
+        altitude: position.coords.altitude,
+        speed: position.coords.speed,
+        heading: position.coords.heading,
+        notes: "Location sent from browser"
+    }));
 }
 
 function showError(error) {
-  switch (error.code) {
-    case error.PERMISSION_DENIED:
-      x.innerHTML = "ΔΕΝ ΕΠΙΤΡΕΠΕΤΑΙ Η ΠΡΟΣΒΑΣΗ ΣΤΗΝ ΤΟΠΟΘΕΣΙΑ";
-      break;
-    case error.POSITION_UNAVAILABLE:
-      x.innerHTML = "ΔΕΝ ΥΠΑΡΧΕΙ ΠΛΗΡΟΦΟΡΙΑ ΤΟΠΟΘΕΣΙΑΣ";
-      break;
-    case error.TIMEOUT:
-      x.innerHTML = "ΠΕΡΑΣΕ Ο ΜΕΓΙΣΤΟΣ ΧΡΟΝΟΣ ΑΝΑΜΟΝΗΣ";
-      break;
-    default:
-      x.innerHTML = "ΑΓΝΩΣΤΟ ΣΦΑΛΜΑ";
-      break;
-  }
-  showHelp();
-}
+    sendingLocation = false;
+    var errorText = "";
 
-function showHelp() {
-  if (navigator.userAgent.match(/(iPad|iPhone|iPod)/g)) {
-    h.innerHTML = "Αν είστε κάτοχος συσκευής <b>iPhone</b>, παρακαλούμε μεταβείτε στις Ρυθμίσεις στο: Γενικά => Επαναφορά => Τοποθεσία και απόρρητο και κάντε επαναφορά. Στη συνέχεια ξαναπατήστε στο σύνδεσμο που λάβατε με SMS.";
-  } else {
-    h.innerHTML = "Αν είστε κάτοχος συσκευής <b>Android</b>, παρακαλούμε βεβαιωθείτε ότι χρησιμοποιείτε τον Chrome browser, ότι οι υπηρεσίες τοποθεσίας ειναι ενεργές (Υψηλή ακρίβεια) και ότι στον Chrome επιτρέπεται η διαχείρηση της τοποθεσίας σας (Ρυθμίσεις => Υπηρεσίες Τοποθεσίας). Στη συνέχεια ξαναπατήστε στο σύνδεσμο που λάβατε με SMS.";
-  }
+    switch (error.code) {
+        case error.PERMISSION_DENIED:
+            errorText = "Location access was denied.";
+            break;
+        case error.POSITION_UNAVAILABLE:
+            errorText = "Location information is unavailable.";
+            break;
+        case error.TIMEOUT:
+            errorText = "Location request timed out.";
+            break;
+        default:
+            errorText = "Unknown location error.";
+            break;
+    }
+
+    message.innerHTML = errorText;
+    statusTitle.innerHTML = "Position Not Found!";
+    locationText.innerHTML = "Please enable location services and refresh this page.";
 }
-    </script>
+</script>
+
 <?php endif; ?>
-</div>
+
 </body>
 </html>

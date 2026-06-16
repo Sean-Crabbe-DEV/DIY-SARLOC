@@ -42,11 +42,9 @@ $speed = isset($data['speed']) ? filter_var($data['speed'], FILTER_VALIDATE_FLOA
 $heading = isset($data['heading']) ? filter_var($data['heading'], FILTER_VALIDATE_FLOAT) : null;
 $notes = mb_substr(trim((string)($data['notes'] ?? '')), 0, 255);
 $userAgent = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+$gridRef = os_grid_ref((float)$lat, (float)$lng, 10);
 $stmt = db()->prepare('INSERT INTO location_reports (link_id, latitude, longitude, accuracy, altitude, speed, heading, notes, user_agent, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 $stmt->execute([(int)$link['id'], $lat, $lng, $accuracy ?: null, $altitude ?: null, $speed ?: null, $heading ?: null, $notes, $userAgent, client_ip()]);
-
-echo json_encode([
-    'ok' => true,
-    'report_id' => (int)db()->lastInsertId(),
-    'os_grid_ref' => os_grid_ref((float)$lat, (float)$lng),
-]);
+$reportId = (int)db()->lastInsertId();
+audit('location_received', 'Link #' . (int)$link['id'] . ' report #' . $reportId . ' ' . ($gridRef ?: 'Outside OS grid'), null);
+echo json_encode(['ok' => true, 'report_id' => $reportId, 'os_grid_ref' => $gridRef, 'server_time' => date('Y-m-d H:i:s')]);

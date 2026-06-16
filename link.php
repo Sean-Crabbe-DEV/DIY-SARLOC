@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/format.php';
 require_once __DIR__ . '/includes/os_grid.php';
 $user = require_login();
 $linkId = (int)($_GET['id'] ?? 0);
@@ -34,9 +35,28 @@ $link = $stmt->fetch();
 $stmt = db()->prepare('SELECT * FROM location_reports WHERE link_id = ? ORDER BY created_at DESC');
 $stmt->execute([$linkId]);
 $reports = $stmt->fetchAll();
+$latest = $reports[0] ?? null;
+
+$reportMapData = [];
+foreach ($reports as $r) {
+    $grid = os_grid_ref((float)$r['latitude'], (float)$r['longitude'], 10);
+    $reportMapData[] = [
+        'id' => (int)$r['id'],
+        'latitude' => (float)$r['latitude'],
+        'longitude' => (float)$r['longitude'],
+        'accuracy' => $r['accuracy'] !== null ? (float)$r['accuracy'] : null,
+        'created_at' => uk_datetime($r['created_at']),
+        'os_grid_ref' => $grid ?: 'Outside OS grid',
+    ];
+}
+
 $publicUrl = base_url('locate.php?t=' . $link['public_token']);
 $expired = $link['expires_at'] && strtotime($link['expires_at']) < time();
 $active = (int)$link['active'] === 1 && !$expired;
+
+$auditStmt = db()->prepare('SELECT a.*, u.name AS user_name, u.email AS user_email FROM audit_log a LEFT JOIN users u ON u.id = a.user_id WHERE a.details LIKE ? ORDER BY a.created_at DESC, a.id DESC LIMIT 20');
+$auditStmt->execute(['%Link #' . $linkId . '%']);
+$linkLogs = $auditStmt->fetchAll();
 
 page_header('Link details');
 ?>
@@ -55,7 +75,6 @@ page_header('Link details');
     </div>
     <p class="muted">Anyone with this link can submit their browser location. Only logged-in users in <?= e($link['team_name']) ?> can view the received location.</p>
     <div class="actions">
-        <a class="button" href="map.php?id=<?= (int)$link['id'] ?>">View map</a>
         <form method="post" style="display:inline">
             <?= csrf_field() ?>
             <input type="hidden" name="active" value="<?= (int)!((int)$link['active']) ?>">
@@ -67,23 +86,155 @@ page_header('Link details');
         </form>
     </div>
 </div>
+
+<div class="card">
+    <h2>Map</h2>
+    <?php if (!$latest): ?>
+        <p>No locations received yet.</p>
+    <?php else: ?>
+        <?php $latestGrid = os_grid_ref((float)$latest['latitude'], (float)$latest['longitude'], 10); ?>
+        <p>
+            <strong>Latest location:</strong>
+            <?= e($latestGrid ?: 'Outside OS grid') ?> ·
+            <?= e(uk_datetime($latest['created_at'])) ?><?= $latest['accuracy'] !== null ? ' · ±' . e((string)round((float)$latest['accuracy'])) . 'm' : '' ?>
+        </p>
+        <div id="linkMap" class="map"></div>
+        <?php if (count($reports) > 1): ?>
+            <p><button id="togglePastLocations" class="secondary" type="button">Show past locations</button></p>
+        <?php endif; ?>
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <script>
+        const reports = <?= json_encode($reportMapData, JSON_THROW_ON_ERROR) ?>;
+        const latest = reports[0];
+        const map = L.map('linkMap').setView([latest.latitude, latest.longitude], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+
+        function popupText(r, label) {
+            let accuracy = r.accuracy === null ? '' : '<br>Accuracy: ±' + Math.round(r.accuracy) + 'm';
+            return '<strong>' + label + '</strong><br>' +
+                   r.os_grid_ref + '<br>' +
+                   r.latitude + ', ' + r.longitude + '<br>' +
+                   r.created_at + accuracy;
+        }
+
+        const latestLatLng = [latest.latitude, latest.longitude];
+        const latestMarker = L.marker(latestLatLng).addTo(map).bindPopup(popupText(latest, 'Latest location'));
+        latestMarker.openPopup();
+        if (latest.accuracy) {
+            L.circle(latestLatLng, {radius: Number(latest.accuracy)}).addTo(map);
+        }
+
+        let pastVisible = false;
+        let pastLayers = [];
+        const toggleButton = document.getElementById('togglePastLocations');
+
+        function clearPastLocations() {
+            pastLayers.forEach(layer => map.removeLayer(layer));
+            pastLayers = [];
+        }
+
+        function showPastLocations() {
+            const points = [latestLatLng];
+            reports.slice(1).forEach((r, idx) => {
+                const latlng = [r.latitude, r.longitude];
+                points.push(latlng);
+                const marker = L.marker(latlng).addTo(map).bindPopup(popupText(r, 'Past location ' + (idx + 1)));
+                pastLayers.push(marker);
+                if (r.accuracy) {
+                    pastLayers.push(L.circle(latlng, {radius: Number(r.accuracy)}).addTo(map));
+                }
+            });
+            if (points.length > 1) {
+                pastLayers.push(L.polyline(points).addTo(map));
+                map.fitBounds(points, {padding: [30, 30]});
+            }
+        }
+
+        if (toggleButton) {
+            toggleButton.addEventListener('click', function () {
+                pastVisible = !pastVisible;
+                if (pastVisible) {
+                    showPastLocations();
+                    toggleButton.textContent = 'Hide past locations';
+                    document.getElementById('pastReports').style.display = '';
+                } else {
+                    clearPastLocations();
+                    toggleButton.textContent = 'Show past locations';
+                    document.getElementById('pastReports').style.display = 'none';
+                    map.setView(latestLatLng, 15);
+                }
+            });
+        }
+        </script>
+    <?php endif; ?>
+</div>
+
 <div class="card">
     <h2>Location reports</h2>
     <?php if (!$reports): ?>
         <p>No locations received yet.</p>
     <?php else: ?>
+        <h3>Latest report</h3>
         <div class="table-wrap"><table>
-            <thead><tr><th>Time</th><th>Latitude</th><th>Longitude</th><th>OS Grid Ref</th><th>Accuracy</th><th>Details</th><th>Map</th></tr></thead>
+            <thead><tr><th>Time</th><th>OS Grid Ref</th><th>Latitude</th><th>Longitude</th><th>Accuracy</th><th>Details</th><th>Map</th></tr></thead>
             <tbody>
-            <?php foreach ($reports as $r): ?>
+                <?php $r = $latest; $grid = os_grid_ref((float)$r['latitude'], (float)$r['longitude'], 10); ?>
                 <tr>
-                    <td><?= e(format_uk_datetime($r['created_at'])) ?></td>
+                    <td><?= e(uk_datetime($r['created_at'])) ?></td>
+                    <td><strong><?= e($grid ?: 'Outside OS grid') ?></strong></td>
                     <td><?= e($r['latitude']) ?></td>
                     <td><?= e($r['longitude']) ?></td>
-                    <td><?= e(os_grid_ref((float)$r['latitude'], (float)$r['longitude']) ?? 'Outside OS grid') ?></td>
-                    <td><?= $r['accuracy'] !== null ? e((string)$r['accuracy']) . ' m' : '' ?></td>
+                    <td><?= $r['accuracy'] !== null ? '±' . e((string)round((float)$r['accuracy'])) . ' m' : '' ?></td>
                     <td><?= e($r['notes']) ?><br><span class="muted"><?= e($r['ip_address']) ?></span></td>
                     <td><a target="_blank" href="https://www.google.com/maps/search/?api=1&query=<?= e($r['latitude']) ?>,<?= e($r['longitude']) ?>">Google Maps</a></td>
+                </tr>
+            </tbody>
+        </table></div>
+
+        <?php if (count($reports) > 1): ?>
+        <div id="pastReports" style="display:none">
+            <h3>Past reports</h3>
+            <div class="table-wrap"><table>
+                <thead><tr><th>Time</th><th>OS Grid Ref</th><th>Latitude</th><th>Longitude</th><th>Accuracy</th><th>Details</th><th>Map</th></tr></thead>
+                <tbody>
+                <?php foreach (array_slice($reports, 1) as $r): ?>
+                    <?php $grid = os_grid_ref((float)$r['latitude'], (float)$r['longitude'], 10); ?>
+                    <tr>
+                        <td><?= e(uk_datetime($r['created_at'])) ?></td>
+                        <td><strong><?= e($grid ?: 'Outside OS grid') ?></strong></td>
+                        <td><?= e($r['latitude']) ?></td>
+                        <td><?= e($r['longitude']) ?></td>
+                        <td><?= $r['accuracy'] !== null ? '±' . e((string)round((float)$r['accuracy'])) . ' m' : '' ?></td>
+                        <td><?= e($r['notes']) ?><br><span class="muted"><?= e($r['ip_address']) ?></span></td>
+                        <td><a target="_blank" href="https://www.google.com/maps/search/?api=1&query=<?= e($r['latitude']) ?>,<?= e($r['longitude']) ?>">Google Maps</a></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table></div>
+        </div>
+        <?php endif; ?>
+    <?php endif; ?>
+</div>
+
+<div class="card">
+    <h2>Link activity log</h2>
+    <?php if (!$linkLogs): ?>
+        <p>No activity logged for this link yet.</p>
+    <?php else: ?>
+        <div class="table-wrap"><table>
+            <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th><th>IP address</th></tr></thead>
+            <tbody>
+            <?php foreach ($linkLogs as $log): ?>
+                <tr>
+                    <td><?= e(uk_datetime($log['created_at'])) ?></td>
+                    <td><?= $log['user_name'] ? e($log['user_name']) : '<span class="muted">Public/system</span>' ?></td>
+                    <td><span class="pill"><?= e($log['action']) ?></span></td>
+                    <td><?= e($log['details'] ?? '') ?></td>
+                    <td><?= e($log['ip_address'] ?? '') ?></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>

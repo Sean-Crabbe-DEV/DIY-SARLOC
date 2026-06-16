@@ -117,7 +117,7 @@ function easting_northing_to_grid_ref(float $easting, float $northing, int $digi
     $n100k = (int)floor($northing / 100000);
 
     $l1 = (19 - $n100k) - ((19 - $n100k) % 5) + (int)floor(($e100k + 10) / 5);
-    $l2 = (($n100k * 5) % 25) + ($e100k % 5);
+    $l2 = (((19 - $n100k) * 5) % 25) + ($e100k % 5);
 
     if (!isset($letters[$l1], $letters[$l2])) {
         return null;

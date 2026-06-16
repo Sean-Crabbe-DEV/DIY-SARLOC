@@ -17,7 +17,7 @@ function page_header(string $title): void
     if ($user) {
         echo '<nav><a href="dashboard.php">Dashboard</a><a href="links.php">Links</a>';
         if (is_admin($user)) {
-            echo '<a href="admin_teams.php">Teams</a><a href="admin_users.php">Users</a>';
+            echo '<a href="admin_teams.php">Teams</a><a href="admin_users.php">Users</a><a href="admin_logs.php">Logs</a>';
         }
         echo '<a href="logout.php">Logout</a></nav>';
     }

@@ -1,170 +1,160 @@
-# DIY SARLOC
+# DIY-SARLOC
 
-A simple PHP/MySQL SARLOC-style system for generating unique public location request links and viewing received coordinates behind a login.
+A simple PHP/MySQL SARLOC-style system for generating team-visible location links and receiving browser GPS positions from a public locate page.
 
-Inspired by `chazapis/PRT4x4-SARLOC`, but rebuilt with:
+## Current features
 
-- Login-protected dashboard
-- Admin account setup during install
-- Teams
-- SARLOC links assigned to teams
-- Team members can see all links created for their team
-- Public location capture page using browser geolocation
-- Basic locate page text/behaviour matching the original linked SARLOC project
-- British National Grid / OS grid reference display
-- UK date/time display format: `dd/mm/yyyy hh:mm:ss`
-- Link enable/disable and optional expiry
-- Location report table and map view
-- Basic audit logging
-- Automated update script for GitHub deployments
+- Login-protected dashboard.
+- Admin account created during install.
+- Teams and team membership.
+- Unique public locate links.
+- Links are visible to all users in the assigned team.
+- Public `PhoneFind` locate page with very basic unstyled HTML.
+- Locate page auto-sends location immediately, then every 5 minutes while open.
+- OS Grid Reference shown on locate page, dashboard, link page, and map popups.
+- UK date/time display format: `dd/mm/yyyy hh:mm:ss`.
+- Dashboard shows latest links, not latest raw location reports.
+- Link page includes an embedded map showing the latest location pin.
+- Link page has a button to show/hide past locations and route history.
+- Audit logging.
+- Safe `update.sh` script that preserves `includes/config.php` and the live database.
 
 ## Requirements
 
-- HTTPS site. Browser geolocation will not work properly on normal HTTP except localhost.
-- PHP 8.1+
-- MySQL/MariaDB
-- PHP extensions: `pdo_mysql`, `mbstring`, `curl`
-- Nginx or Apache
-- Git for update support
-- `rsync` if using `update.sh` from a ZIP/manual deployment
+- Ubuntu/Debian server or container.
+- Nginx.
+- PHP 8.1+ with PHP-FPM.
+- MariaDB/MySQL.
+- PHP extensions: `pdo_mysql`, `mbstring`, `curl`.
+- `git`, `rsync`, and `mysqldump`/`mariadb-dump` tools recommended.
+- HTTPS strongly recommended/required for browser geolocation on normal public domains.
 
-Ubuntu/Debian dependencies:
+Install dependencies on Ubuntu 22.04:
 
 ```bash
 apt update
-apt install -y nginx mariadb-server git unzip curl ca-certificates rsync \
+apt install -y nginx mariadb-server mariadb-client git rsync unzip curl ca-certificates \
 php-fpm php-cli php-mysql php-mbstring php-curl \
 certbot python3-certbot-nginx
 ```
 
-## Database
-
-```sql
-CREATE DATABASE sarloc CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'sarloc'@'localhost' IDENTIFIED BY 'change-this-password';
-GRANT ALL PRIVILEGES ON sarloc.* TO 'sarloc'@'localhost';
-FLUSH PRIVILEGES;
-```
-
-## Recommended Git install
+## Fresh install from GitHub
 
 ```bash
 cd /var/www
 git clone https://github.com/Sean-Crabbe-DEV/DIY-SARLOC.git sarloc
+cd /var/www/sarloc
+```
+
+Create the database:
+
+```sql
+CREATE DATABASE sarloc CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'sarloc'@'localhost' IDENTIFIED BY 'CHANGE_THIS_PASSWORD';
+GRANT ALL PRIVILEGES ON sarloc.* TO 'sarloc'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+Set permissions:
+
+```bash
 chown -R www-data:www-data /var/www/sarloc
 find /var/www/sarloc -type d -exec chmod 750 {} \;
 find /var/www/sarloc -type f -exec chmod 640 {} \;
-chmod 750 /var/www/sarloc/update.sh
+chmod +x /var/www/sarloc/update.sh
 ```
 
-Open:
+Open the installer:
 
 ```text
 https://your-domain/install.php
 ```
 
-The installer will:
-
-1. Create the tables.
-2. Create the first admin user.
-3. Create a default team.
-4. Write `includes/config.php`.
-
-After install, lock the installer without deleting it:
+After install, lock the installer:
 
 ```bash
 chmod 000 /var/www/sarloc/install.php
 ```
 
-Do **not** delete `install.php` if you installed via Git, because deleting a tracked file can make future `git pull` updates awkward. The included updater keeps it present but locked.
+Do not delete `install.php` if the site is a Git clone. Keeping it tracked but locked avoids future Git update issues.
 
 ## Nginx
 
-Use `nginx-sarloc.conf` as the base config. Update the domain and PHP-FPM socket.
+An example config is included in:
 
-Check your PHP-FPM socket:
-
-```bash
-ls /run/php/
+```text
+nginx-sarloc.conf
 ```
 
-Then test and reload:
+Copy it to `/etc/nginx/sites-available/sarloc`, update the domain and PHP socket if needed, then enable it:
 
 ```bash
+ln -s /etc/nginx/sites-available/sarloc /etc/nginx/sites-enabled/sarloc
 nginx -t
 systemctl reload nginx
 ```
 
-Use HTTPS:
+## Safe updates from GitHub
 
-```bash
-certbot --nginx -d your-domain.example
-```
+The included updater preserves:
 
-## Updates
+- `includes/config.php`
+- the live database
+- a full file backup
+- a database dump backup when `mysqldump` is available
 
-From the app directory:
-
-```bash
-cd /var/www/sarloc
-sudo ./update.sh
-```
-
-The updater will:
-
-- Back up the current site
-- Preserve `includes/config.php`
-- Pull/sync the latest version from GitHub
-- Reset ownership and permissions
-- Lock `install.php` after update
-- Run PHP syntax checks
-- Restart PHP-FPM and reload Nginx
-
-If you have local tracked changes and intentionally want to overwrite them:
+Run:
 
 ```bash
 cd /var/www/sarloc
-sudo ALLOW_DIRTY=1 ./update.sh
+./update.sh
 ```
 
-Useful environment overrides:
+If Git complains about dubious ownership, run once:
 
 ```bash
-sudo PHP_FPM_SERVICE=php8.2-fpm ./update.sh
-sudo BRANCH=main ./update.sh
-sudo REPO_URL=https://github.com/Sean-Crabbe-DEV/DIY-SARLOC.git ./update.sh
+git config --global --add safe.directory /var/www/sarloc
 ```
 
-## Workflow
+If local tracked files have been manually edited and you want GitHub to overwrite them while still preserving config and database:
 
-1. Admin installs the system.
-2. Admin creates teams and users.
-3. Admin assigns users to teams.
-4. A logged-in user generates a SARLOC link for their team.
-5. The link is visible to all users assigned to that team.
-6. The public link is sent to the person needing help.
-7. The public page automatically requests GPS/browser location on load.
-8. Team members view reports in the dashboard, link page, or map.
+```bash
+cd /var/www/sarloc
+ALLOW_DIRTY=1 ./update.sh
+```
 
-## OS grid reference
-
-The system converts WGS84 latitude/longitude to a British National Grid reference for UK locations.
-
-If the coordinate is outside the normal OS grid area, the UI displays:
+Backups are written to:
 
 ```text
-Outside OS grid
+/root/sarloc-update-backups
 ```
 
-## Security notes
+Database backup can be disabled with:
 
-This system stores sensitive live-location data. Keep access tight, use HTTPS, use strong passwords, back up carefully, and delete old incident data when no longer needed.
+```bash
+BACKUP_DB=0 ./update.sh
+```
 
-Recommended production hardening:
+Service reload can be disabled with:
 
-- Put the site behind HTTPS only.
-- Use firewall rules or Cloudflare Access if appropriate.
-- Restrict `/includes` and `/sql` in Nginx.
-- Keep `install.php` locked after install.
-- Regularly patch the server.
-- Purge historic location reports after incidents.
+```bash
+RUN_SERVICE_RELOAD=0 ./update.sh
+```
+
+## Important notes
+
+- Browser geolocation normally requires HTTPS on public domains.
+- Location data is sensitive. Keep user access limited and delete old incident data when no longer needed.
+- `sql/schema.sql` is for initial install. `update.sh` does not auto-run SQL changes against the live database.
+- `includes/config.php` must never be committed to GitHub.
+
+## Latest changes in this build
+
+- Dashboard now shows latest SARLOC links rather than latest received locations.
+- Link view includes an embedded map with the latest location pin visible by default.
+- Past locations are hidden until the "Show past locations" button is used.
+- PhoneFind locate page is plain/basic HTML and sends location immediately, then every 5 minutes while open.
+- OS grid references are shown on locate, dashboard, link view, and map popups.
+- Admin audit logs are available from **Logs** in the top navigation.
+- Public location submissions are logged as `location_received` without needing a user session.
+- `update.sh` preserves `includes/config.php` and backs up the database before pulling new code.
