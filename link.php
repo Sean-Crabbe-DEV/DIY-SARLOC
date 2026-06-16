@@ -9,9 +9,21 @@ if (!$linkId || !can_access_link($linkId, $user)) {
     exit('Link not found.');
 }
 
+$incidentTypes = [
+    'Situation update',
+    'Action taken',
+    'Decision',
+    'Contact',
+    'Resource',
+    'Welfare',
+    'Note',
+];
+
 if (is_post()) {
     verify_csrf();
-    if (isset($_POST['toggle_active'])) {
+    $op = (string)($_POST['op'] ?? '');
+
+    if ($op === 'toggle_active') {
         $newActive = (int)($_POST['active'] ?? 0);
         $stmt = db()->prepare('UPDATE sarloc_links SET active = ? WHERE id = ?');
         $stmt->execute([$newActive, $linkId]);
@@ -19,12 +31,33 @@ if (is_post()) {
         flash($newActive ? 'Link enabled.' : 'Link disabled.');
         redirect('link.php?id=' . $linkId);
     }
-    if (isset($_POST['delete_reports'])) {
+
+    if ($op === 'delete_reports') {
         $stmt = db()->prepare('DELETE FROM location_reports WHERE link_id = ?');
         $stmt->execute([$linkId]);
         audit('link_reports_deleted', 'Link #' . $linkId);
         flash('Reports deleted for this link.');
         redirect('link.php?id=' . $linkId);
+    }
+
+    if ($op === 'add_incident_log') {
+        $entryType = trim((string)($_POST['entry_type'] ?? 'Situation update'));
+        if (!in_array($entryType, $incidentTypes, true)) {
+            $entryType = 'Situation update';
+        }
+        $message = trim((string)($_POST['message'] ?? ''));
+        $isImportant = isset($_POST['is_important']) ? 1 : 0;
+
+        if ($message === '') {
+            flash('Incident log entry was not added because the message was blank.');
+            redirect('link.php?id=' . $linkId);
+        }
+
+        $stmt = db()->prepare('INSERT INTO link_incident_logs (link_id, user_id, entry_type, message, is_important, ip_address) VALUES (?, ?, ?, ?, ?, ?)');
+        $stmt->execute([$linkId, (int)$user['id'], $entryType, $message, $isImportant, client_ip()]);
+        audit('incident_log_added', 'Link #' . $linkId . ' · ' . $entryType);
+        flash('Situation / incident log entry added.');
+        redirect('link.php?id=' . $linkId . '#incident-log');
     }
 }
 
@@ -36,6 +69,10 @@ $stmt = db()->prepare('SELECT * FROM location_reports WHERE link_id = ? ORDER BY
 $stmt->execute([$linkId]);
 $reports = $stmt->fetchAll();
 $latest = $reports[0] ?? null;
+
+$incidentStmt = db()->prepare('SELECT il.*, u.name AS user_name, u.email AS user_email FROM link_incident_logs il LEFT JOIN users u ON u.id = il.user_id WHERE il.link_id = ? ORDER BY il.created_at DESC, il.id DESC');
+$incidentStmt->execute([$linkId]);
+$incidentLogs = $incidentStmt->fetchAll();
 
 $reportMapData = [];
 foreach ($reports as $r) {
@@ -54,10 +91,6 @@ $publicUrl = base_url('locate.php?t=' . $link['public_token']);
 $expired = $link['expires_at'] && strtotime($link['expires_at']) < time();
 $active = (int)$link['active'] === 1 && !$expired;
 
-$auditStmt = db()->prepare('SELECT a.*, u.name AS user_name, u.email AS user_email FROM audit_log a LEFT JOIN users u ON u.id = a.user_id WHERE a.details LIKE ? ORDER BY a.created_at DESC, a.id DESC LIMIT 20');
-$auditStmt->execute(['%Link #' . $linkId . '%']);
-$linkLogs = $auditStmt->fetchAll();
-
 page_header('Link details');
 ?>
 <div class="card">
@@ -73,18 +106,65 @@ page_header('Link details');
         <input id="publicLink" value="<?= e($publicUrl) ?>" readonly>
         <button class="secondary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('publicLink').value)">Copy</button>
     </div>
-    <p class="muted">Anyone with this link can submit their browser location. Only logged-in users in <?= e($link['team_name']) ?> can view the received location.</p>
+    <p class="muted">Anyone with this link can submit their browser location. Only logged-in users in <?= e($link['team_name']) ?> can view the received location and incident log.</p>
     <div class="actions">
         <form method="post" style="display:inline">
             <?= csrf_field() ?>
+            <input type="hidden" name="op" value="toggle_active">
             <input type="hidden" name="active" value="<?= (int)!((int)$link['active']) ?>">
-            <button class="secondary" name="toggle_active" value="1" type="submit"><?= (int)$link['active'] ? 'Disable link' : 'Enable link' ?></button>
+            <button class="secondary" type="submit"><?= (int)$link['active'] ? 'Disable link' : 'Enable link' ?></button>
         </form>
         <form method="post" style="display:inline" onsubmit="return confirm('Delete all location reports for this link?')">
             <?= csrf_field() ?>
-            <button class="danger" name="delete_reports" value="1" type="submit">Delete reports</button>
+            <input type="hidden" name="op" value="delete_reports">
+            <button class="danger" type="submit">Delete reports</button>
         </form>
     </div>
+</div>
+
+<div class="card" id="incident-log">
+    <h2>Situation / incident log</h2>
+    <p class="muted">Use this to record incident notes, decisions, contacts, actions, and situation updates for this SARLOC link.</p>
+    <form method="post">
+        <?= csrf_field() ?>
+        <input type="hidden" name="op" value="add_incident_log">
+        <div class="grid">
+            <div class="field">
+                <label>Entry type</label>
+                <select name="entry_type">
+                    <?php foreach ($incidentTypes as $type): ?>
+                        <option value="<?= e($type) ?>"><?= e($type) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="field">
+                <label class="checkbox" style="margin-top:28px"><input type="checkbox" name="is_important" value="1"> Important</label>
+            </div>
+        </div>
+        <div class="field">
+            <label>Log entry</label>
+            <textarea name="message" rows="3" maxlength="4000" required placeholder="Example: Caller advised to stay in current location. Team dispatched from hut."></textarea>
+        </div>
+        <button type="submit">Add log entry</button>
+    </form>
+
+    <?php if (!$incidentLogs): ?>
+        <p>No situation / incident log entries yet.</p>
+    <?php else: ?>
+        <div class="table-wrap"><table>
+            <thead><tr><th>Time</th><th>Type</th><th>Entry</th><th>Added by</th></tr></thead>
+            <tbody>
+            <?php foreach ($incidentLogs as $log): ?>
+                <tr>
+                    <td><?= e(uk_datetime($log['created_at'])) ?></td>
+                    <td><span class="pill <?= (int)$log['is_important'] ? 'danger' : '' ?>"><?= e($log['entry_type']) ?><?= (int)$log['is_important'] ? ' · Important' : '' ?></span></td>
+                    <td><?= nl2br(e($log['message'])) ?></td>
+                    <td><?= $log['user_name'] ? e($log['user_name']) : '<span class="muted">Unknown</span>' ?></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table></div>
+    <?php endif; ?>
 </div>
 
 <div class="card">
@@ -157,14 +237,15 @@ page_header('Link details');
         if (toggleButton) {
             toggleButton.addEventListener('click', function () {
                 pastVisible = !pastVisible;
+                const pastReports = document.getElementById('pastReports');
                 if (pastVisible) {
                     showPastLocations();
                     toggleButton.textContent = 'Hide past locations';
-                    document.getElementById('pastReports').style.display = '';
+                    if (pastReports) { pastReports.style.display = ''; }
                 } else {
                     clearPastLocations();
                     toggleButton.textContent = 'Show past locations';
-                    document.getElementById('pastReports').style.display = 'none';
+                    if (pastReports) { pastReports.style.display = 'none'; }
                     map.setView(latestLatLng, 15);
                 }
             });
@@ -217,28 +298,6 @@ page_header('Link details');
             </table></div>
         </div>
         <?php endif; ?>
-    <?php endif; ?>
-</div>
-
-<div class="card">
-    <h2>Link activity log</h2>
-    <?php if (!$linkLogs): ?>
-        <p>No activity logged for this link yet.</p>
-    <?php else: ?>
-        <div class="table-wrap"><table>
-            <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th><th>IP address</th></tr></thead>
-            <tbody>
-            <?php foreach ($linkLogs as $log): ?>
-                <tr>
-                    <td><?= e(uk_datetime($log['created_at'])) ?></td>
-                    <td><?= $log['user_name'] ? e($log['user_name']) : '<span class="muted">Public/system</span>' ?></td>
-                    <td><span class="pill"><?= e($log['action']) ?></span></td>
-                    <td><?= e($log['details'] ?? '') ?></td>
-                    <td><?= e($log['ip_address'] ?? '') ?></td>
-                </tr>
-            <?php endforeach; ?>
-            </tbody>
-        </table></div>
     <?php endif; ?>
 </div>
 <?php page_footer(); ?>
