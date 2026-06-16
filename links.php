@@ -22,7 +22,7 @@ if (is_post()) {
     $subject = trim((string)($_POST['subject_name'] ?? ''));
     $expiresRaw = trim((string)($_POST['expires_at'] ?? ''));
     if ($title === '') {
-        $title = 'SARLOC ' . date('Y-m-d H:i');
+        $title = 'SARLOC ' . date('d/m/Y H:i');
     }
     $expiresAt = null;
     if ($expiresRaw !== '') {
@@ -107,7 +107,7 @@ page_header('Links');
                 $active = (int)$link['active'] === 1 && !$expired;
                 ?>
                 <tr>
-                    <td><?= e($link['created_at']) ?></td>
+                    <td><?= e(format_uk_datetime($link['created_at'])) ?></td>
                     <td><?= e($link['team_name']) ?></td>
                     <td><?= e($link['title']) ?></td>
                     <td><?= e($link['subject_name']) ?></td>

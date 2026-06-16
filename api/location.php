@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/os_grid.php';
 header('Content-Type: application/json');
 
 if (strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
@@ -43,4 +44,9 @@ $notes = mb_substr(trim((string)($data['notes'] ?? '')), 0, 255);
 $userAgent = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
 $stmt = db()->prepare('INSERT INTO location_reports (link_id, latitude, longitude, accuracy, altitude, speed, heading, notes, user_agent, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 $stmt->execute([(int)$link['id'], $lat, $lng, $accuracy ?: null, $altitude ?: null, $speed ?: null, $heading ?: null, $notes, $userAgent, client_ip()]);
-echo json_encode(['ok' => true, 'report_id' => (int)db()->lastInsertId()]);
+
+echo json_encode([
+    'ok' => true,
+    'report_id' => (int)db()->lastInsertId(),
+    'os_grid_ref' => os_grid_ref((float)$lat, (float)$lng),
+]);

@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/os_grid.php';
 $user = require_login();
 $linkId = (int)($_GET['id'] ?? 0);
 if (!$linkId || !can_access_link($linkId, $user)) {
@@ -72,13 +73,14 @@ page_header('Link details');
         <p>No locations received yet.</p>
     <?php else: ?>
         <div class="table-wrap"><table>
-            <thead><tr><th>Time</th><th>Latitude</th><th>Longitude</th><th>Accuracy</th><th>Details</th><th>Map</th></tr></thead>
+            <thead><tr><th>Time</th><th>Latitude</th><th>Longitude</th><th>OS Grid Ref</th><th>Accuracy</th><th>Details</th><th>Map</th></tr></thead>
             <tbody>
             <?php foreach ($reports as $r): ?>
                 <tr>
-                    <td><?= e($r['created_at']) ?></td>
+                    <td><?= e(format_uk_datetime($r['created_at'])) ?></td>
                     <td><?= e($r['latitude']) ?></td>
                     <td><?= e($r['longitude']) ?></td>
+                    <td><?= e(os_grid_ref((float)$r['latitude'], (float)$r['longitude']) ?? 'Outside OS grid') ?></td>
                     <td><?= $r['accuracy'] !== null ? e((string)$r['accuracy']) . ' m' : '' ?></td>
                     <td><?= e($r['notes']) ?><br><span class="muted"><?= e($r['ip_address']) ?></span></td>
                     <td><a target="_blank" href="https://www.google.com/maps/search/?api=1&query=<?= e($r['latitude']) ?>,<?= e($r['longitude']) ?>">Google Maps</a></td>

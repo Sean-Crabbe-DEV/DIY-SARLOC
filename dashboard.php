@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/os_grid.php';
 $user = require_login();
 
 if (is_admin($user)) {
@@ -45,14 +46,15 @@ page_header('Dashboard');
         <p>No locations received yet.</p>
     <?php else: ?>
         <div class="table-wrap"><table>
-            <thead><tr><th>Time</th><th>Team</th><th>Link</th><th>Coordinates</th><th>Accuracy</th><th>Map</th></tr></thead>
+            <thead><tr><th>Time</th><th>Team</th><th>Link</th><th>Coordinates</th><th>OS Grid Ref</th><th>Accuracy</th><th>Map</th></tr></thead>
             <tbody>
             <?php foreach ($latest as $row): ?>
                 <tr>
-                    <td><?= e($row['created_at']) ?></td>
+                    <td><?= e(format_uk_datetime($row['created_at'])) ?></td>
                     <td><?= e($row['team_name']) ?></td>
                     <td><a href="link.php?id=<?= (int)$row['link_id'] ?>"><?= e($row['title']) ?></a></td>
                     <td><?= e($row['latitude']) ?>, <?= e($row['longitude']) ?></td>
+                    <td><?= e(os_grid_ref((float)$row['latitude'], (float)$row['longitude']) ?? 'Outside OS grid') ?></td>
                     <td><?= $row['accuracy'] !== null ? e((string)$row['accuracy']) . ' m' : '' ?></td>
                     <td><a target="_blank" href="https://www.google.com/maps/search/?api=1&query=<?= e($row['latitude']) ?>,<?= e($row['longitude']) ?>">Google Maps</a></td>
                 </tr>

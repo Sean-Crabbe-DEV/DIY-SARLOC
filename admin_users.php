@@ -74,7 +74,7 @@ page_header('Users');
                     <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
                     <td><?= e($u['name']) ?></td>
                     <td><?= e($u['email']) ?></td>
-                    <td><?= e($u['created_at']) ?></td>
+                    <td><?= e(format_uk_datetime($u['created_at'])) ?></td>
                     <td>
                         <select name="role"><option value="user" <?= $u['role']==='user'?'selected':'' ?>>User</option><option value="admin" <?= $u['role']==='admin'?'selected':'' ?>>Admin</option></select>
                         <label class="checkbox" style="margin-top:8px"><input type="checkbox" name="active" <?= (int)$u['active'] ? 'checked' : '' ?>> Active</label>

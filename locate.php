@@ -9,69 +9,97 @@ if (strlen($token) === 64) {
 }
 $valid = $link && (int)$link['active'] === 1 && (!$link['expires_at'] || strtotime($link['expires_at']) >= time());
 ?>
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SARLOC location request</title><link rel="stylesheet" href="assets/app.css"></head>
-<body class="public-body">
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="author" content="Panos Bogris, Antony Chazapis">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <title>ΠΟΒ4Χ4 SARLOC</title>
+    <link rel="stylesheet" href="assets/app.css">
+</head>
+<body class="public-body"<?= $valid ? ' onload="getLocation()"' : '' ?>>
 <div class="public-card">
 <?php if (!$valid): ?>
-    <h1>Location link unavailable</h1>
-    <p>This SARLOC link is invalid, disabled, or expired. Contact the rescue team by phone or SMS.</p>
+    <h2 id="location-text">Location link unavailable</h2>
+    <p id="help-text">This SARLOC link is invalid, disabled, or expired. Contact the rescue team by phone or SMS.</p>
 <?php else: ?>
-    <h1>Share your location</h1>
-    <p><strong><?= e($link['team_name']) ?></strong> has sent you a secure location request.</p>
-    <p>Press the button below and allow location access when your phone asks. Your browser will send your GPS coordinates back to the rescue team.</p>
-    <button id="sendBtn" type="button">Send my location</button>
-    <div id="status" class="public-status">Waiting for you to press the button.</div>
-    <p class="muted">For best accuracy, turn on GPS/location services and stay outside or near a window if safe. This page works best over mobile data or Wi-Fi with HTTPS.</p>
+    <h2 id="location-text">ΑΝΑΖΗΤΗΣΗ ΣΥΝΤΕΤΑΓΜΕΝΩΝ...</h2>
+    <p id="help-text">Περιμένετε 30 δευτερόλεπτα. Αν δεν εμφανιστουν συντεταγμένες καντε refresh τη σελίδα.</p>
     <script>
-    const token = <?= json_encode($token) ?>;
-    const statusBox = document.getElementById('status');
-    const btn = document.getElementById('sendBtn');
-    function setStatus(text){ statusBox.textContent = text; }
-    async function sendPosition(position){
-        const payload = {
-            token,
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy: position.coords.accuracy,
-            altitude: position.coords.altitude,
-            speed: position.coords.speed,
-            heading: position.coords.heading,
-            notes: 'Location sent from browser'
-        };
-        const res = await fetch('api/location.php', {
-            method: 'POST',
-            headers: {'Content-Type':'application/json'},
-            body: JSON.stringify(payload)
-        });
-        if(!res.ok){ throw new Error(await res.text()); }
-        setStatus('Location sent. You can keep this page open; another update will be sent if your location changes.');
-    }
-    function errorText(error){
-        switch(error.code){
-            case error.PERMISSION_DENIED: return 'Location permission was denied. Please enable location access for this browser and try again.';
-            case error.POSITION_UNAVAILABLE: return 'Your phone could not get a location fix. Check GPS/location services and try again.';
-            case error.TIMEOUT: return 'Location timed out. Move somewhere with a clearer view of the sky if safe, then try again.';
-            default: return 'Unknown location error. Try again or contact the team directly.';
+var x = document.getElementById("location-text");
+var h = document.getElementById("help-text");
+var token = <?= json_encode($token) ?>;
+
+function getLocation() {
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(showPosition, showError, {enableHighAccuracy: true, timeout: 30000, maximumAge: 0});
+  } else {
+    x.innerHTML = "Η ΠΡΟΣΒΑΣΗ ΣΤΗΝ ΤΟΠΟΘΕΣΙΑ ΔΕΝ ΥΠΟΣΤΗΡΙΖΕΤΑΙ ΑΠΟ ΑΥΤΟ ΤΟ ΠΡΟΓΡΑΜΜΑ";
+    showHelp();
+  }
+}
+
+function showPosition(position) {
+  var xhr = new XMLHttpRequest();
+  xhr.open("POST", "api/location.php", true);
+  xhr.setRequestHeader('Content-Type', 'application/json');
+  xhr.onreadystatechange = function() {
+    if (this.readyState === 4) {
+      var grid = "";
+      try {
+        var response = JSON.parse(this.responseText || "{}");
+        if (response.os_grid_ref) {
+          grid = "<br>OS GRID: " + response.os_grid_ref;
         }
+      } catch (e) {}
+      x.innerHTML = "Γ. ΜΗΚΟΣ: " + position.coords.latitude + "<br>" +
+                    "Γ. ΠΛΑΤΟΣ: " + position.coords.longitude + grid + "<br><br>" +
+                    "Η ΤΟΠΟΘΕΣΙΑ ΕΣΤΑΛΗ<br><br>" +
+                    "<a href=\"https://www.google.com/maps/search/?api=1&query=" + position.coords.latitude + "," + position.coords.longitude + "\" target=\"_blank\">ΠΡΟΒΟΛΗ ΣΤΟΝ ΧΑΡΤΗ</a>";
+      h.innerHTML = "";
     }
-    btn.addEventListener('click', () => {
-        if (!navigator.geolocation) {
-            setStatus('This browser does not support location sharing.');
-            return;
-        }
-        btn.disabled = true;
-        setStatus('Getting your GPS location...');
-        navigator.geolocation.getCurrentPosition(
-            pos => sendPosition(pos).catch(err => { setStatus('Could not send location: ' + err.message); btn.disabled = false; }),
-            err => { setStatus(errorText(err)); btn.disabled = false; },
-            {enableHighAccuracy: true, timeout: 30000, maximumAge: 0}
-        );
-        navigator.geolocation.watchPosition(
-            pos => sendPosition(pos).catch(() => {}),
-            () => {},
-            {enableHighAccuracy: true, timeout: 60000, maximumAge: 15000}
-        );
-    });
+  };
+  xhr.send(JSON.stringify({
+    "token": token,
+    "latitude": position.coords.latitude,
+    "longitude": position.coords.longitude,
+    "accuracy": position.coords.accuracy,
+    "altitude": position.coords.altitude,
+    "speed": position.coords.speed,
+    "heading": position.coords.heading,
+    "notes": "Location sent from browser"
+  }));
+}
+
+function showError(error) {
+  switch (error.code) {
+    case error.PERMISSION_DENIED:
+      x.innerHTML = "ΔΕΝ ΕΠΙΤΡΕΠΕΤΑΙ Η ΠΡΟΣΒΑΣΗ ΣΤΗΝ ΤΟΠΟΘΕΣΙΑ";
+      break;
+    case error.POSITION_UNAVAILABLE:
+      x.innerHTML = "ΔΕΝ ΥΠΑΡΧΕΙ ΠΛΗΡΟΦΟΡΙΑ ΤΟΠΟΘΕΣΙΑΣ";
+      break;
+    case error.TIMEOUT:
+      x.innerHTML = "ΠΕΡΑΣΕ Ο ΜΕΓΙΣΤΟΣ ΧΡΟΝΟΣ ΑΝΑΜΟΝΗΣ";
+      break;
+    default:
+      x.innerHTML = "ΑΓΝΩΣΤΟ ΣΦΑΛΜΑ";
+      break;
+  }
+  showHelp();
+}
+
+function showHelp() {
+  if (navigator.userAgent.match(/(iPad|iPhone|iPod)/g)) {
+    h.innerHTML = "Αν είστε κάτοχος συσκευής <b>iPhone</b>, παρακαλούμε μεταβείτε στις Ρυθμίσεις στο: Γενικά => Επαναφορά => Τοποθεσία και απόρρητο και κάντε επαναφορά. Στη συνέχεια ξαναπατήστε στο σύνδεσμο που λάβατε με SMS.";
+  } else {
+    h.innerHTML = "Αν είστε κάτοχος συσκευής <b>Android</b>, παρακαλούμε βεβαιωθείτε ότι χρησιμοποιείτε τον Chrome browser, ότι οι υπηρεσίες τοποθεσίας ειναι ενεργές (Υψηλή ακρίβεια) και ότι στον Chrome επιτρέπεται η διαχείρηση της τοποθεσίας σας (Ρυθμίσεις => Υπηρεσίες Τοποθεσίας). Στη συνέχεια ξαναπατήστε στο σύνδεσμο που λάβατε με SMS.";
+  }
+}
     </script>
 <?php endif; ?>
-</div></body></html>
+</div>
+</body>
+</html>
